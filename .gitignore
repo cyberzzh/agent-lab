@@ -179,3 +179,5 @@ cython_debug/
 #  refer to https://docs.cursor.com/context/ignore-files
 .cursorignore
 .cursorindexingignore
+# 第三方源码的学习副本（Apache-2.0，不入库）
+learning_process/
