@@ -1,70 +1,87 @@
 # agent-lab
 
-从零手写的 agent 骨架：工具循环 + 自建 benchmark + 用统计检验判定「变强是不是真的」。
+从零写一个 agent：工具循环 → 自建评测 → 用统计检验判断「变好」是不是真的。
+目标不是用框架把 demo 调通，而是能说清一个 agent 为什么好、好多少、是不是运气。
 
-> 定位：AI 应用层（Agent / 评测），不做模型层（CUDA / 算子 / 分布式训练）。
-> 自己的核心代码零第三方依赖，纯 Python 标准库——这是刻意的，为了每一行都能讲清。
-> 外部执行器（smolagents）单独装在 `_refs` 里，不混进本项目。
-
-## 当前状态
-
-**W0 完成（架构调研）→ W1 进行中（读代码）。**
-
-| 阶段 | 交付物 | 状态 |
-|---|---|---|
-| W0 读架构 | [`docs/01-architecture.md`](docs/01-architecture.md) | ✅ |
-| W1 读代码 | smolagents `run()` 代码地图 | 🚧 |
-| W2 写循环 | ≤200 行 harness，跑通 1 个任务 | ⬜ |
-| W3 容错 | JSON 解析器 + trace 落盘 | ⬜ |
-| W4 造题 | 80 个表格问答任务 + 判分函数 | ⬜ |
-| W4.5 域 B | 同一批 80 题跑在 smolagents 的 `ToolCallingAgent` 上 | ⬜ |
-| W5 基线 | 笨基线落在 40–70%（硬门槛） | ⬜ |
-| W6–W8 搜索 | 变体池 + RSI 搜索 + 显著性检验 | ⬜ |
-| W9 对照 | 自建 harness vs smolagents，Claude vs DeepSeek | ⬜ |
-| W10 交付 | 10 页报告 + 30 秒 demo | ⬜ |
+核心代码只用 Python 标准库。
 
 ## 目录
 
+- [现在做到哪](#现在做到哪)
+- [怎么跑](#怎么跑)
+- [几个设计决定](#几个设计决定)
+- [还没做的](#还没做的)
+- [环境备忘](#环境备忘)
+
+## 现在做到哪
+
+有一个能跑的最小 agent。
+
+- `agent/tools.py`：`query` / `stats` / `finish` 三个工具，全部返回 JSON 字符串
+- `agent/llm.py`：OpenAI 兼容的模型调用，读 `.env`，返回 `{content, usage}`
+- `agent/run.py`：6 步循环，步数上限、相同调用拒绝、observation 截首尾、工具报错回灌、超步强制交答案、结果落盘
+- `agent/replay.py`：读一份 trace，打印每步的 action/args/observation，失败的那一步还会打印模型原始输出
+- `tests/test_parse.py`：8 个解析用例（裸 JSON、代码块、前后废话、`None`、尾随逗号、截断、字符串里的 None 等）
+
+真模型跑过一道题（本机 Ollama `qwen2.5:7b`）：
+
 ```
-agent-lab/
-├── docs/
-│   └── 01-architecture.md    # W0 交付物：文档来源 + 五问 + 主循环 + 边界 + 取舍
-├── agent/                    # W1 起往这里写代码（现在空）
-├── data/                     # W4 起放任务与结果（现在空）
-├── .env.example              # 真模型配置模板
-└── README.md
+问题   data/table.csv 里，研发部薪资最高的人是谁？只回姓名。
+结果   王强，3 步，1076 tokens
+过程   第 1 步模型把 JSON 写成了 "columns": None，解析失败；
+       回灌一条格式提示后，第 2 步改对，第 3 步 finish
 ```
 
-外部参考（**不在本仓库**）：`../_refs` = smolagents 源码 + 独立 venv。
+W0/W1 的产出在 `docs/`：`01-architecture.md`（读 OpenClaw 文档写下的五问、主循环图、三条边界、取舍）和 `03-w1-map.md`（读 smolagents 源码的代码地图和设计对比）。
 
 ## 怎么跑
 
-W2 之后补。届时：
+Python 3.10+。运行只用标准库，跑测试需要 pytest。
 
-```bash
-python -m agent.run --task 1     # 零依赖，标准库即可
+```
+copy .env.example .env
 ```
 
-## 环境备忘（重装时看这里）
+`.env` 里填一个 OpenAI 兼容端点，两种都行：
 
-| 项 | 值 |
-|---|---|
-| 参考执行器 | `_refs\.venv`，Python 3.12.3，smolagents `1.27.0.dev0`（editable 装法） |
-| 主循环位置 | `_refs\src\smolagents\agents.py:438` `run()` → `:542` `_run_stream()` |
-| 两种 agent | `ToolCallingAgent`(1217) 结构化调用 ／ `CodeAgent`(1507) 写 Python 代码 |
+```
+# DeepSeek
+LLM_BASE_URL=https://api.deepseek.com/v1
+LLM_API_KEY=sk-...
+LLM_MODEL=deepseek-chat
 
-**装 smolagents 的两个坑**（Python 3.12 的 venv 没有 setuptools）：
-
-```powershell
-.venv\Scripts\python.exe -m pip install -U setuptools wheel --disable-pip-version-check -i https://pypi.tuna.tsinghua.edu.cn/simple
-.venv\Scripts\python.exe -m pip install --no-build-isolation -e . --disable-pip-version-check -i https://pypi.tuna.tsinghua.edu.cn/simple
+# 本机 Ollama（不需要真 key）
+LLM_BASE_URL=http://127.0.0.1:11434/v1
+LLM_API_KEY=ollama
+LLM_MODEL=qwen2.5:7b
 ```
 
-`--disable-pip-version-check` 不能少：否则 pip 会卡在「检查自己有没有新版本」。
+然后：
 
-## 进展
+```
+python -m agent.run                                               # 跑一道题，打印结果和每步
+python -m pytest -q                                               # 8 个解析用例
+python -m agent.replay data/runs/task-20261216-160641.json        # 回放一份 trace
+```
 
-每周日更新三行：**做了什么 / 数字变化 / 下周做什么**。
+## 几个设计决定
 
-- **2026-12-12**：仓库建立。
-- **2026-12-13**：W0 完成——五问 + 主循环图（5 处改动）+ 三条边界 + 四模块取舍 + 三个开放问题；G1 通过（smolagents 可装、可用，`ToolCallingAgent` 与 80 题同构）。数字：无（还没跑过模型）。
+- 模型调用和工具执行各自是一个函数（`llm` / `exec_tool`），循环只负责调度，换模型或换执行器不用改循环
+- 死循环有两道：步数上限，以及相同的 `(tool, args)` 第二次直接拒绝
+- 工具报错不算退出，转成 `{"error": ...}` 回灌给模型，让它换方法
+- observation 超过 500 字就截首尾；trace 存完整内容
+- 走到步数上限不报错，强行要一次最终答案，并打 `truncated=True`，评测时可以把「没做完」和「做错」分开看
+- 每次运行有 `run_id`，结果里有 answer / steps / tokens / obs_truncated 等字段
+
+## 还没做的
+
+- 80 道多步表格问答题 + 自动判分
+- 同一批题喂给 smolagents（`ToolCallingAgent`），当第二个执行器
+- 笨基线、6 个变体的搜索、配对 bootstrap / McNemar / 多重比较
+- 模型对照（Claude vs DeepSeek）和最后的报告
+
+## 环境备忘
+
+- smolagents 源码在 `../_refs`，独立 venv，不进本仓库；主循环在 `_refs/src/smolagents/agents.py:438`（`run()` → `_run_stream()` 542）
+- 装 smolagents 踩过两个坑：pip 卡在版本自检 → 加 `--disable-pip-version-check`；Python 3.12 的 venv 没带 setuptools → 先装 `setuptools wheel` 再 `pip install --no-build-isolation -e .`
+- `pyproject.toml` 只有一行 pytest 配置（`pythonpath = ["."]`），让 `from agent.run import ...` 在 pytest 里能找到

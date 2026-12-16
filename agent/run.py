@@ -22,6 +22,68 @@ def truncate_obs(text: str, limit: int = OBS_LIMIT):
     # 截首尾而不是只截尾，表格的关键行可能在中间，截尾会把它切没
     return f"{text[:head]}\n...[truncated {omitted} chars]...\n{text[-tail:]}", True
 
+
+# 把模型的脏输出里不严格合法的部分修成合法 JSON。
+# 做两件事：去掉尾随逗号、把 Python 字面量 None/True/False 换成 null/true/false。
+# 用逐字符状态机，跳过字符串内部，避免误改字符串里的内容。
+def _fuzzy_fix_json(text: str) -> str:
+    out = []
+    i = 0
+    n = len(text)
+    in_str = False    # 是否在双引号字符串内
+    esc = False       # 上一个字符是否是转义符
+    keywords = {"None": "null", "True": "true", "False": "false"}
+
+    while i < n:
+        ch = text[i]
+
+        # 字符串内部：原样保留，只跟踪转义和闭合
+        if in_str:
+            out.append(ch)
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            i += 1
+            continue
+
+        if ch == '"':
+            in_str = True
+            out.append(ch)
+            i += 1
+            continue
+
+        # 尾随逗号：逗号后面（跳过空白）直接是 } 或 ] 时，把这个逗号删掉
+        if ch == ",":
+            j = i + 1
+            while j < n and text[j] in " \t\r\n":
+                j += 1
+            if j < n and text[j] in "}]":
+                i += 1
+                continue
+
+        # Python 字面量替换：只在不是标识符一部分时替换（避免命中 "Nonex" 这类）
+        matched = False
+        for kw, js in keywords.items():
+            if text.startswith(kw, i):
+                before_ok = i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")
+                after = i + len(kw)
+                after_ok = after >= n or not (text[after].isalnum() or text[after] == "_")
+                if before_ok and after_ok:
+                    out.append(js)
+                    i += len(kw)
+                    matched = True
+                    break
+        if matched:
+            continue
+
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 #从模型输出里抠出 JSON 对象，也就是把脏文本洗干净
 def parse_action(content: str) -> dict:
 
@@ -33,8 +95,17 @@ def parse_action(content: str) -> dict:
     idx = text.find("{")
     if idx < 0:
         raise ValueError("no JSON object in model output")  #没有就报错
-    # raw_decode：只解析第一个合法 JSON 对象
-    obj, _ = json.JSONDecoder().raw_decode(text[idx:])
+    candidate = text[idx:]
+
+    # 先按严格 JSON 解析，这是最精确的路径（null/true/false 都能正确处理）
+    try:
+        obj, _ = json.JSONDecoder().raw_decode(candidate)
+        return obj
+    except ValueError:
+        pass
+
+    # 严格解析失败 → 宽松修复（尾随逗号、None/True/False）后再试一次
+    obj, _ = json.JSONDecoder().raw_decode(_fuzzy_fix_json(candidate))
     return obj
 
 # 组装系统提示,把 TOOL_SPECS 渲染进 system prompt，告诉模型：有哪些工具、参数是什么,拼成一个prompt
@@ -71,7 +142,8 @@ def exec_tool(name: str, args: dict) -> str:
 #主循环
 #组装上下文 → 调模型 → 解析动作 → 执行工具 → 回灌，直到 finish 或步数耗尽。
 def run(task: str, max_steps: int = 6) -> dict:
-    run_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
+
+    run_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]  # 生成唯一id
 
     # 初始化上下文：系统提示 + 用户任务
     messages = [
