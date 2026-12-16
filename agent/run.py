@@ -1,6 +1,7 @@
 import json
 import re
 import time
+import uuid
 from copy import deepcopy
 
 from agent.llm import llm            # 模型层：发 messages、收 {content, usage}
@@ -70,7 +71,7 @@ def exec_tool(name: str, args: dict) -> str:
 #主循环
 #组装上下文 → 调模型 → 解析动作 → 执行工具 → 回灌，直到 finish 或步数耗尽。
 def run(task: str, max_steps: int = 6) -> dict:
-
+    run_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
 
     # 初始化上下文：系统提示 + 用户任务
     messages = [
@@ -117,6 +118,7 @@ def run(task: str, max_steps: int = 6) -> dict:
             entry.update({"action": name, "args": args, "observation": "finished"})
             trace.append(entry)
             return {
+                "run_id": run_id,
                 "answer": answer,
                 "truncated": False,       # 没超步，正常完成
                 "forced_final": False,    # 不是被逼着给答案
@@ -180,6 +182,7 @@ def run(task: str, max_steps: int = 6) -> dict:
         forced_final = False
 
     return {
+        "run_id": run_id,
         "answer": answer,
         "truncated": True,          # 走到这里说明超步了，标记没做完——和做错区分开
         "forced_final": forced_final,  # 超步后是否真的逼出了答案
