@@ -28,7 +28,7 @@ def truncate_obs(text: str, limit: int = OBS_LIMIT):
 # 用逐字符状态机，跳过字符串内部，避免误改字符串里的内容。
 def _fuzzy_fix_json(text: str) -> str:
     out = []
-    i = 0
+    i = 0   
     n = len(text)
     in_str = False    # 是否在双引号字符串内
     esc = False       # 上一个字符是否是转义符
@@ -112,6 +112,7 @@ def parse_action(content: str) -> dict:
 def build_system_prompt() -> str:
     lines = [
         "你是一个会用工具的 agent。你只能通过工具查数据.不要凭记忆回答。",  # 强制走工具，防模型瞎编
+        "数据表：data/table.csv（列：name, dept, hire_year, salary）。所有问题都查这张表。",
         "",
         "可用工具：",
     ]

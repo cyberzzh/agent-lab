@@ -22,6 +22,9 @@
 - `agent/run.py`：6 步循环，步数上限、相同调用拒绝、observation 截首尾、工具报错回灌、超步强制交答案、结果落盘
 - `agent/replay.py`：读一份 trace，打印每步的 action/args/observation，失败的那一步还会打印模型原始输出
 - `tests/test_parse.py`：8 个解析用例（裸 JSON、代码块、前后废话、`None`、尾随逗号、截断、字符串里的 None 等）
+- `data/tasks.jsonl`：80 道固定题（A 找人 28 / B 算数 27 / C 比较 25），`scripts/make_tasks.py` 用固定 seed 生成
+- `agent/score.py`：判分（NFKC 归一、去空格逗号、数字容差、部门名去「部」后缀）
+- `tests/test_score.py`、`tests/test_tasks.py`：判分与题库完整性检查（共 21 个测试）
 
 真模型跑过一道题（本机 Ollama `qwen2.5:7b`）：
 
@@ -60,8 +63,9 @@ LLM_MODEL=qwen2.5:7b
 
 ```
 python -m agent.run                                               # 跑一道题，打印结果和每步
-python -m pytest -q                                               # 8 个解析用例
+python -m pytest -q                                               # 21 个测试
 python -m agent.replay data/runs/task-20261216-160641.json        # 回放一份 trace
+python scripts/make_tasks.py                                      # 重新生成 80 道题（seed 固定）
 ```
 
 ## 几个设计决定
@@ -75,7 +79,6 @@ python -m agent.replay data/runs/task-20261216-160641.json        # 回放一份
 
 ## 还没做的
 
-- 80 道多步表格问答题 + 自动判分
 - 同一批题喂给 smolagents（`ToolCallingAgent`），当第二个执行器
 - 笨基线、6 个变体的搜索、配对 bootstrap / McNemar / 多重比较
 - 模型对照（Claude vs DeepSeek）和最后的报告

@@ -45,8 +45,3 @@ def test_none_inside_string_is_kept():
     text = '{"thought": "None of these", "action": "query", "args": {},}'
     # 注意尾随逗号：强制走模糊解析路径
     assert parse_action(text)["thought"] == "None of these"
-    
-def test_none_inside_string_is_kept():
-    text = '{"thought": "None of these", "action": "query", "args": {},}'
-    # 注意尾随逗号：强制走模糊解析路径
-    assert parse_action(text)["thought"] == "None of these"
