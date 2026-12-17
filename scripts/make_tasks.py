@@ -1,16 +1,14 @@
-# Generate the 80-task table QA benchmark (fixed seed).
+# Generate the 80-task table QA benchmark (fixed seed, harder set).
 import csv
 import json
 import random
-from collections import Counter
+from collections import Counter, defaultdict
+from fractions import Fraction
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-TABLE = ROOT / "data" / "table.csv" # 读取员工表
-OUT = ROOT / "data" / "tasks.jsonl" # 输出写入task.jsonl
-
-DEPTS = []
-YEARS = []
+TABLE = ROOT / "data" / "table.csv"
+OUT = ROOT / "data" / "tasks.jsonl"
 
 
 def load_rows():
@@ -29,28 +27,34 @@ def load_rows():
 ROWS = load_rows()
 DEPTS = sorted({r["dept"] for r in ROWS})
 YEARS = sorted({r["hire_year"] for r in ROWS})
+BY_DEPT = defaultdict(list)
+for r in ROWS:
+    BY_DEPT[r["dept"]].append(r)
 
-# 工具函数
-# 按条件筛选行
+
+def mean(xs):
+    return sum(xs) / len(xs)
+
+
+def median(xs):
+    s = sorted(xs)
+    n = len(s)
+    return s[n // 2] if n % 2 else (s[n // 2 - 1] + s[n // 2]) / 2
+
+
 def rows_where(**cond):
     return [r for r in ROWS if all(r[k] == v for k, v in cond.items())]
 
-# 取某字段最大或最小值对应的记录，并用assert保持结果唯一
+
 def unique_top(rows, key, maximize=True):
     vals = [r[key] for r in rows]
+    assert vals, "empty rows"
     target = max(vals) if maximize else min(vals)
     winners = [r for r in rows if r[key] == target]
-    assert len(winners) == 1, f"tie on {key}: {[w['name'] for w in winners]}" # 保持结果唯一
+    assert len(winners) == 1, f"tie on {key}: {[w['name'] for w in winners]}"
     return winners[0]
 
-# 分组
-def group_by(rows, key):
-    groups = {}
-    for r in rows:
-        groups.setdefault(r[key], []).append(r)
-    return groups
 
-# 统一答案格式为字符串
 def fmt(value):
     if isinstance(value, float):
         if abs(value - round(value)) < 1e-9:
@@ -59,100 +63,158 @@ def fmt(value):
     return str(value)
 
 
-tasks = []
-
-# 加一道题的函数
-def add(kind, question, gold):
-    tasks.append({"type": kind, "question": question, "gold": fmt(gold)})
+def avg_sal(d):
+    return mean([r["salary"] for r in BY_DEPT[d]])
 
 
-# A: 定位，答案是人名（28）
-for dept in DEPTS:
-    rs = rows_where(dept=dept)
-    add("A", f"{dept}部薪资最高的人是谁？只回姓名。", unique_top(rs, "salary")["name"])
-    add("A", f"{dept}部薪资最低的人是谁？只回姓名。", unique_top(rs, "salary", False)["name"])
-    add("A", f"{dept}部入职最早的人是谁？只回姓名。", unique_top(rs, "hire_year", False)["name"])
-    add("A", f"{dept}部入职最晚的人是谁？只回姓名。", unique_top(rs, "hire_year")["name"])
-
-for year in YEARS:
-    rs = rows_where(hire_year=year)
-    add("A", f"{year} 年入职的人里薪资最高的是谁？只回姓名。", unique_top(rs, "salary")["name"])
-    add("A", f"{year} 年入职的人里薪资最低的是谁？只回姓名。", unique_top(rs, "salary", False)["name"])
-
-# B: 聚合，答案是数字（27）
-for dept in DEPTS:
-    rs = rows_where(dept=dept)
-    add("B", f"{dept}部平均薪资是多少？只回数字。", sum(r["salary"] for r in rs) / len(rs))
-    add("B", f"{dept}部薪资最高是多少？只回数字。", max(r["salary"] for r in rs))
-    add("B", f"{dept}部薪资最低是多少？只回数字。", min(r["salary"] for r in rs))
-
-for year in YEARS:
-    rs = rows_where(hire_year=year)
-    add("B", f"{year} 年入职的有多少人？只回数字。", len(rs))
-    add("B", f"{year} 年入职的人平均薪资是多少？只回数字。", sum(r["salary"] for r in rs) / len(rs))
-
-add("B", "全公司平均薪资是多少？只回数字。", sum(r["salary"] for r in ROWS) / len(ROWS))
-add("B", "全公司薪资最高是多少？只回数字。", max(r["salary"] for r in ROWS))
-add("B", "全公司薪资最低是多少？只回数字。", min(r["salary"] for r in ROWS))
-
-# C: 分组比较 / 计数（25）
-by_dept = group_by(ROWS, "dept")
-avg = {d: sum(r["salary"] for r in rs) / len(rs) for d, rs in by_dept.items()}
-global_avg = sum(r["salary"] for r in ROWS) / len(ROWS)
+def avg_year(d):
+    return mean([r["hire_year"] for r in BY_DEPT[d]])
 
 
-def pick_dept(fn, maximize=True):
-    vals = {d: fn(rs) for d, rs in by_dept.items()}
-    target = max(vals.values()) if maximize else min(vals.values())
-    winners = [d for d, v in vals.items() if v == target]
+def dept_median(d):
+    return median([r["salary"] for r in BY_DEPT[d]])
+
+
+def unique_dept(frac_map, maximize=True):
+    target = max(frac_map.values()) if maximize else min(frac_map.values())
+    winners = [d for d, v in frac_map.items() if v == target]
     assert len(winners) == 1, f"tie on group: {winners}"
     return winners[0]
 
 
-def avg_salary(rs):
-    return sum(r["salary"] for r in rs) / len(rs)
+# 各组平均值必须互不相同（排名类题目的前提）
+sal_frac = {d: Fraction(sum(r["salary"] for r in BY_DEPT[d]), len(BY_DEPT[d])) for d in DEPTS}
+year_frac = {d: Fraction(sum(r["hire_year"] for r in BY_DEPT[d]), len(BY_DEPT[d])) for d in DEPTS}
+assert len(set(sal_frac.values())) == len(DEPTS), "dept avg salary tie"
+assert len(set(year_frac.values())) == len(DEPTS), "dept avg year tie"
+
+dept_rank = sorted(DEPTS, key=lambda d: sal_frac[d], reverse=True)
+year_rank = sorted(DEPTS, key=lambda d: year_frac[d])
+global_mean = mean([r["salary"] for r in ROWS])
+global_median = median([r["salary"] for r in ROWS])
+global_year = mean([r["hire_year"] for r in ROWS])
+
+tasks = []
 
 
-def avg_year(rs):
-    return sum(r["hire_year"] for r in rs) / len(rs)
+def add(kind, question, gold):
+    tasks.append({"type": kind, "question": question, "gold": fmt(gold)})
 
 
-add("C", "哪个部门的平均薪资最高？只回部门名。", pick_dept(avg_salary, True))
-add("C", "哪个部门的平均薪资最低？只回部门名。", pick_dept(avg_salary, False))
-add("C", "哪个部门的薪资最高值最高？只回部门名。", pick_dept(lambda rs: max(r["salary"] for r in rs), True))
-add("C", "哪个部门的薪资最高值最低？只回部门名。", pick_dept(lambda rs: max(r["salary"] for r in rs), False))
-add("C", "哪个部门的薪资最低值最高？只回部门名。", pick_dept(lambda rs: min(r["salary"] for r in rs), True))
-add("C", "哪个部门的薪资最低值最低？只回部门名。", pick_dept(lambda rs: min(r["salary"] for r in rs), False))
-add("C", "哪个部门的最高与最低薪资差距最大？只回部门名。",
-    pick_dept(lambda rs: max(r["salary"] for r in rs) - min(r["salary"] for r in rs), True))
-add("C", "哪个部门的最高与最低薪资差距最小？只回部门名。",
-    pick_dept(lambda rs: max(r["salary"] for r in rs) - min(r["salary"] for r in rs), False))
+# ============ A：先算阈值/中位数，再在子集里取极值（25） ============
+for d in DEPTS:
+    rs = BY_DEPT[d]
+    dmean = avg_sal(d)
+    dmed = dept_median(d)
+    above_mean = [r for r in rs if r["salary"] > dmean]
+    below_mean = [r for r in rs if r["salary"] < dmean]
+    above_med = [r for r in rs if r["salary"] > dmed]
+    below_med = [r for r in rs if r["salary"] < dmed]
+    add("A", f"{d}部里，薪资高于本部门平均薪资的人中，薪资最高的是谁？只回姓名。",
+        unique_top(above_mean, "salary")["name"])
+    add("A", f"{d}部里，薪资低于本部门平均薪资的人中，薪资最低的是谁？只回姓名。",
+        unique_top(below_mean, "salary", False)["name"])
+    add("A", f"{d}部里，薪资高于本部门薪资中位数的人中，薪资最高的是谁？只回姓名。",
+        unique_top(above_med, "salary")["name"])
+    add("A", f"{d}部里，薪资低于本部门薪资中位数的人中，薪资最低的是谁？只回姓名。",
+        unique_top(below_med, "salary", False)["name"])
 
-ranked = sorted(avg, key=lambda d: avg[d], reverse=True)
-add("C", "平均薪资第二高的部门是哪个？只回部门名。", ranked[1])
-add("C", "平均薪资第三高的部门是哪个？只回部门名。", ranked[2])
+add("A", "全公司里，薪资高于全公司平均薪资的人中，薪资最高的是谁？只回姓名。",
+    unique_top([r for r in ROWS if r["salary"] > global_mean], "salary")["name"])
 
-add("C", "平均薪资低于全公司平均的部门有几个？只回数字。", sum(1 for d in DEPTS if avg[d] < global_avg))
-add("C", "平均薪资高于全公司平均的部门有几个？只回数字。", sum(1 for d in DEPTS if avg[d] > global_avg))
-add("C", "平均薪资超过 20000 的部门有几个？只回数字。", sum(1 for d in DEPTS if avg[d] > 20000))
-add("C", "平均薪资低于 20000 的部门有几个？只回数字。", sum(1 for d in DEPTS if avg[d] < 20000))
+# ============ B：工具不直接给的计算（中位数、占比、阈值、区间） ============
+add("B", "全公司薪资中位数是多少？只回数字。", global_median)
+for d in DEPTS:
+    add("B", f"{d}部薪资中位数是多少？只回数字。", dept_median(d))
+for y in YEARS[:6]:
+    add("B", f"{y} 年入职的人薪资中位数是多少？只回数字。", median([r["salary"] for r in rows_where(hire_year=y)]))
 
-add("C", "哪个部门的平均入职年份最早？只回部门名。", pick_dept(avg_year, False))
-by_year = sorted(DEPTS, key=lambda d: avg_year(by_dept[d]))
-add("C", "平均入职年份第二早的部门是哪个？只回部门名。", by_year[1])
+total_sal = sum(r["salary"] for r in ROWS)
+for d in DEPTS:
+    add("B", f"{d}部工资总额占全公司的百分比是多少？只回数字，保留两位小数。",
+        round(100 * sum(r["salary"] for r in BY_DEPT[d]) / total_sal, 2))
 
-for year in YEARS:
-    add("C", f"{year} 年入职的人分布在几个部门？只回数字。", len({r["dept"] for r in rows_where(hire_year=year)}))
+add("B", "薪资高于 30000 的员工有多少人？只回数字。", sum(1 for r in ROWS if r["salary"] > 30000))
+add("B", "薪资低于 20000 的员工有多少人？只回数字。", sum(1 for r in ROWS if r["salary"] < 20000))
+add("B", "薪资在 20000 到 30000 之间（含两端）的员工有多少人？只回数字。",
+    sum(1 for r in ROWS if 20000 <= r["salary"] <= 30000))
+add("B", "薪资高于 40000 的员工有多少人？只回数字。", sum(1 for r in ROWS if r["salary"] > 40000))
+add("B", "薪资低于 25000 的员工有多少人？只回数字。", sum(1 for r in ROWS if r["salary"] < 25000))
 
-r2020 = rows_where(hire_year=2020)
-add("C", "2020 年入职的人里薪资最高的是哪个部门？只回部门名。", unique_top(r2020, "salary")["dept"])
-add("C", "2020 年入职的人里薪资最低的是哪个部门？只回部门名。", unique_top(r2020, "salary", False)["dept"])
-add("C", "研发部与产品部的平均薪资相差多少？只回数字。", avg["研发"] - avg["产品"])
+add("B", "2016 到 2018 年入职的员工平均薪资是多少？只回数字。",
+    mean([r["salary"] for r in ROWS if 2016 <= r["hire_year"] <= 2018]))
+add("B", "2019 到 2021 年入职的员工平均薪资是多少？只回数字。",
+    mean([r["salary"] for r in ROWS if 2019 <= r["hire_year"] <= 2021]))
+add("B", "2022 到 2024 年入职的员工平均薪资是多少？只回数字。",
+    mean([r["salary"] for r in ROWS if 2022 <= r["hire_year"] <= 2024]))
+add("B", "2020 年以前入职的员工平均薪资是多少？只回数字。",
+    mean([r["salary"] for r in ROWS if r["hire_year"] < 2020]))
+add("B", "2020 年及以后入职的员工平均薪资是多少？只回数字。",
+    mean([r["salary"] for r in ROWS if r["hire_year"] >= 2020]))
 
-# ---- checks + shuffle + write ----
-assert len(tasks) == 80, len(tasks)
+add("B", "全公司薪资最高与最低相差多少？只回数字。",
+    max(r["salary"] for r in ROWS) - min(r["salary"] for r in ROWS))
+
+# ============ C：基于派生量的比较 / 占比 / 差值（25） ============
+ratio_gt_mean = {d: Fraction(sum(1 for r in BY_DEPT[d] if r["salary"] > global_mean), len(BY_DEPT[d])) for d in DEPTS}
+ratio_gt_30k = {d: Fraction(sum(1 for r in BY_DEPT[d] if r["salary"] > 30000), len(BY_DEPT[d])) for d in DEPTS}
+ratio_gt_35k = {d: Fraction(sum(1 for r in BY_DEPT[d] if r["salary"] > 35000), len(BY_DEPT[d])) for d in DEPTS}
+ratio_below_own_mean = {d: Fraction(sum(1 for r in BY_DEPT[d] if r["salary"] < avg_sal(d)), len(BY_DEPT[d])) for d in DEPTS}
+
+add("C", "薪资高于全公司平均薪资的员工比例最高的部门是哪个？只回部门名。", unique_dept(ratio_gt_mean, True))
+add("C", "薪资高于全公司平均薪资的员工比例最低的部门是哪个？只回部门名。", unique_dept(ratio_gt_mean, False))
+add("C", "薪资高于 30000 的员工比例最高的部门是哪个？只回部门名。", unique_dept(ratio_gt_30k, True))
+add("C", "薪资高于 35000 的员工比例最低的部门是哪个？只回部门名。", unique_dept(ratio_gt_35k, False))
+add("C", "薪资低于本部门平均薪资的员工比例最高的部门是哪个？只回部门名。", unique_dept(ratio_below_own_mean, True))
+add("C", "薪资低于本部门平均薪资的员工比例最低的部门是哪个？只回部门名。", unique_dept(ratio_below_own_mean, False))
+
+add("C", "平均薪资高于全公司平均薪资的部门有几个？只回数字。", sum(1 for d in DEPTS if avg_sal(d) > global_mean))
+add("C", "平均薪资低于全公司平均薪资的部门有几个？只回数字。", sum(1 for d in DEPTS if avg_sal(d) < global_mean))
+add("C", "薪资中位数高于全公司薪资中位数的部门有几个？只回数字。", sum(1 for d in DEPTS if dept_median(d) > global_median))
+add("C", "薪资中位数低于全公司薪资中位数的部门有几个？只回数字。", sum(1 for d in DEPTS if dept_median(d) < global_median))
+
+med_diff = {d: abs(dept_median(d) - global_median) for d in DEPTS}
+add("C", "哪个部门的薪资中位数与全公司薪资中位数差距最大？只回部门名。", unique_dept(med_diff, True))
+
+diff_from_mean = {d: abs(avg_sal(d) - global_mean) for d in DEPTS}
+add("C", "哪个部门的平均薪资与全公司平均薪资差距最大？只回部门名。", unique_dept(diff_from_mean, True))
+
+diff_from_year = {d: abs(avg_year(d) - global_year) for d in DEPTS}
+add("C", "哪个部门的平均入职年份与全公司平均入职年份差距最大？只回部门名。", unique_dept(diff_from_year, True))
+
+add("C", "各部门平均薪资的极差是多少？只回数字。",
+    max(avg_sal(d) for d in DEPTS) - min(avg_sal(d) for d in DEPTS))
+add("C", "全公司平均薪资与全公司薪资中位数的差是多少？只回数字。", abs(global_mean - global_median))
+add("C", "平均薪资排名前 3 的部门，员工人数合计是多少？只回数字。",
+    sum(len(BY_DEPT[d]) for d in dept_rank[:3]))
+add("C", "平均薪资排名后 3 的部门，员工人数合计是多少？只回数字。",
+    sum(len(BY_DEPT[d]) for d in dept_rank[-3:]))
+
+depts_with_40k = [d for d in DEPTS if any(r["salary"] > 40000 for r in BY_DEPT[d])]
+depts_with_20k = [d for d in DEPTS if any(r["salary"] < 20000 for r in BY_DEPT[d])]
+add("C", "薪资高于 40000 的员工来自几个部门？只回数字。", len(depts_with_40k))
+add("C", "薪资低于 20000 的员工来自几个部门？只回数字。", len(depts_with_20k))
+add("C", "平均薪资最高的部门，员工人数是多少？只回数字。", len(BY_DEPT[dept_rank[0]]))
+add("C", "平均入职年份最早和最晚的部门，平均薪资相差多少？只回数字。",
+    abs(avg_sal(year_rank[0]) - avg_sal(year_rank[-1])))
+
+# 平均薪资低于全公司平均的部门里，人数最多的
+below = [d for d in DEPTS if avg_sal(d) < global_mean]
+assert below
+max_below = max(below, key=lambda d: len(BY_DEPT[d]))
+assert sum(1 for d in below if len(BY_DEPT[d]) == len(BY_DEPT[max_below])) == 1
+add("C", "平均薪资低于全公司平均的部门里，员工人数最多的是哪个部门？只回部门名。", max_below)
+
+add("C", "哪个部门的平均薪资与全公司平均薪资差距最小？只回部门名。", unique_dept(diff_from_mean, False))
+add("C", "哪个部门的平均入职年份与全公司平均入职年份差距最小？只回部门名。", unique_dept(diff_from_year, False))
+range_map = {d: max(r["salary"] for r in BY_DEPT[d]) - min(r["salary"] for r in BY_DEPT[d]) for d in DEPTS}
+add("C", "哪个部门内部最高薪资与最低薪资的差距最小？只回部门名。", unique_dept(range_map, False))
+
+# ============ 校验并写出 ============
 counts = Counter(t["type"] for t in tasks)
-assert all(counts[t] >= 25 for t in ("A", "B", "C")), counts
+print("counts:", counts)
+assert len(tasks) == 80, len(tasks)
+assert all(counts[k] >= 25 for k in "ABC"), counts
 assert len({t["question"] for t in tasks}) == 80
 assert all(t["gold"] for t in tasks)
 
@@ -163,5 +225,5 @@ for i, t in enumerate(tasks, 1):
 
 lines = [json.dumps(t, ensure_ascii=False) for t in tasks]
 OUT.write_text("\n".join(lines) + "\n", encoding="utf-8")
-print(f"wrote {OUT} ({len(tasks)} tasks, {dict(counts)})")
+print(f"wrote {OUT} ({len(tasks)} tasks)")
 print("sample:", lines[0])

@@ -19,12 +19,13 @@
 
 - `agent/tools.py`：`query` / `stats` / `finish` 三个工具，全部返回 JSON 字符串
 - `agent/llm.py`：OpenAI 兼容的模型调用，读 `.env`，返回 `{content, usage}`
-- `agent/run.py`：6 步循环，步数上限、相同调用拒绝、observation 截首尾、工具报错回灌、超步强制交答案、结果落盘
+- `agent/run.py`：10 步循环，步数上限、相同调用拒绝、observation 截首尾、工具报错回灌、超步强制交答案、结果落盘
 - `agent/replay.py`：读一份 trace，打印每步的 action/args/observation，失败的那一步还会打印模型原始输出
 - `tests/test_parse.py`：8 个解析用例（裸 JSON、代码块、前后废话、`None`、尾随逗号、截断、字符串里的 None 等）
-- `data/tasks.jsonl`：80 道固定题（A 找人 28 / B 算数 27 / C 比较 25），`scripts/make_tasks.py` 用固定 seed 生成
+- `data/tasks.jsonl`：80 道固定题（A 多跳 25 / B 计算 30 / C 比较 25），表和题由 `scripts/make_table.py`（120 行）+ `scripts/make_tasks.py`（固定 seed）生成
 - `agent/score.py`：判分（NFKC 归一、去空格逗号、数字容差、部门名去「部」后缀）
 - `tests/test_score.py`、`tests/test_tasks.py`：判分与题库完整性检查（共 21 个测试）
+- `scripts/run_bench.py`：80 题全跑，输出 `data/runs/bench-*.json`；当前基线 67.5%（A 100 / B 30 / C 80，`max_steps=10`），见 `docs/bench-history.md`
 
 真模型跑过一道题（本机 Ollama `qwen2.5:7b`）：
 
@@ -65,7 +66,9 @@ LLM_MODEL=qwen2.5:7b
 python -m agent.run                                               # 跑一道题，打印结果和每步
 python -m pytest -q                                               # 21 个测试
 python -m agent.replay data/runs/task-20261216-160641.json        # 回放一份 trace
+python scripts/make_table.py                                      # 重新生成 120 行表
 python scripts/make_tasks.py                                      # 重新生成 80 道题（seed 固定）
+python scripts/run_bench.py                                       # 跑 80 题，打印准确率
 ```
 
 ## 几个设计决定
@@ -80,7 +83,7 @@ python scripts/make_tasks.py                                      # 重新生成
 ## 还没做的
 
 - 同一批题喂给 smolagents（`ToolCallingAgent`），当第二个执行器
-- 笨基线、6 个变体的搜索、配对 bootstrap / McNemar / 多重比较
+- 6 个变体的搜索、配对 bootstrap / McNemar / 多重比较
 - 模型对照（Claude vs DeepSeek）和最后的报告
 
 ## 环境备忘

@@ -146,7 +146,7 @@ def exec_tool(name: str, args: dict) -> str:
 
 #主循环
 #组装上下文 → 调模型 → 解析动作 → 执行工具 → 回灌，直到 finish 或步数耗尽。
-def run(task: str, max_steps: int = 6) -> dict:
+def run(task: str, max_steps: int = 10) -> dict:
 
     run_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]  # 生成唯一id
 
