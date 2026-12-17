@@ -108,6 +108,8 @@ def parse_action(content: str) -> dict:
     obj, _ = json.JSONDecoder().raw_decode(_fuzzy_fix_json(candidate))
     return obj
 
+
+
 # 组装系统提示,把 TOOL_SPECS 渲染进 system prompt，告诉模型：有哪些工具、参数是什么,拼成一个prompt
 def build_system_prompt() -> str:
     lines = [
@@ -126,6 +128,8 @@ def build_system_prompt() -> str:
         '得到答案时用 action="finish", args={"answer": "..."}。',
     ]
     return "\n".join(lines)
+
+
 
 #查 TOOLS 表执行工具。不让异常外泄
 #smolagents的核心结论，工具报错是observation，不是error出口，不上抛，回灌模型换个方法继续

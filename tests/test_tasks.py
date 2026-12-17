@@ -1,3 +1,6 @@
+# 题库完整性用例
+# 读取data/tasks.jsonl并返回题目列表，验证题库的完整性和质量
+
 import json
 from collections import Counter
 from pathlib import Path

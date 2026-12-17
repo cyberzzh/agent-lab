@@ -1,5 +1,7 @@
-from agent.score import score
+# 九个判分用例
+# 用来验证 agent/run.py中score(answer, glod)中的判分逻辑
 
+from agent.score import score
 
 def test_numeric_float():
     assert score("38000.0", "38000")

@@ -1,4 +1,4 @@
-"""Generate the 80-task table QA benchmark (fixed seed)."""
+# Generate the 80-task table QA benchmark (fixed seed).
 import csv
 import json
 import random
@@ -6,8 +6,8 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-TABLE = ROOT / "data" / "table.csv"
-OUT = ROOT / "data" / "tasks.jsonl"
+TABLE = ROOT / "data" / "table.csv" # 读取员工表
+OUT = ROOT / "data" / "tasks.jsonl" # 输出写入task.jsonl
 
 DEPTS = []
 YEARS = []
@@ -30,26 +30,27 @@ ROWS = load_rows()
 DEPTS = sorted({r["dept"] for r in ROWS})
 YEARS = sorted({r["hire_year"] for r in ROWS})
 
-
+# 工具函数
+# 按条件筛选行
 def rows_where(**cond):
     return [r for r in ROWS if all(r[k] == v for k, v in cond.items())]
 
-
+# 取某字段最大或最小值对应的记录，并用assert保持结果唯一
 def unique_top(rows, key, maximize=True):
     vals = [r[key] for r in rows]
     target = max(vals) if maximize else min(vals)
     winners = [r for r in rows if r[key] == target]
-    assert len(winners) == 1, f"tie on {key}: {[w['name'] for w in winners]}"
+    assert len(winners) == 1, f"tie on {key}: {[w['name'] for w in winners]}" # 保持结果唯一
     return winners[0]
 
-
+# 分组
 def group_by(rows, key):
     groups = {}
     for r in rows:
         groups.setdefault(r[key], []).append(r)
     return groups
 
-
+# 统一答案格式为字符串
 def fmt(value):
     if isinstance(value, float):
         if abs(value - round(value)) < 1e-9:
@@ -60,12 +61,12 @@ def fmt(value):
 
 tasks = []
 
-
+# 加一道题的函数
 def add(kind, question, gold):
     tasks.append({"type": kind, "question": question, "gold": fmt(gold)})
 
 
-# ---- A: 定位，答案是人名（28）----
+# A: 定位，答案是人名（28）
 for dept in DEPTS:
     rs = rows_where(dept=dept)
     add("A", f"{dept}部薪资最高的人是谁？只回姓名。", unique_top(rs, "salary")["name"])
@@ -78,7 +79,7 @@ for year in YEARS:
     add("A", f"{year} 年入职的人里薪资最高的是谁？只回姓名。", unique_top(rs, "salary")["name"])
     add("A", f"{year} 年入职的人里薪资最低的是谁？只回姓名。", unique_top(rs, "salary", False)["name"])
 
-# ---- B: 聚合，答案是数字（27）----
+# B: 聚合，答案是数字（27）
 for dept in DEPTS:
     rs = rows_where(dept=dept)
     add("B", f"{dept}部平均薪资是多少？只回数字。", sum(r["salary"] for r in rs) / len(rs))
@@ -94,7 +95,7 @@ add("B", "全公司平均薪资是多少？只回数字。", sum(r["salary"] for
 add("B", "全公司薪资最高是多少？只回数字。", max(r["salary"] for r in ROWS))
 add("B", "全公司薪资最低是多少？只回数字。", min(r["salary"] for r in ROWS))
 
-# ---- C: 分组比较 / 计数（25）----
+# C: 分组比较 / 计数（25）
 by_dept = group_by(ROWS, "dept")
 avg = {d: sum(r["salary"] for r in rs) / len(rs) for d, rs in by_dept.items()}
 global_avg = sum(r["salary"] for r in ROWS) / len(ROWS)
