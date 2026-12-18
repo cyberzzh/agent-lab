@@ -26,6 +26,7 @@
 - `agent/score.py`：判分（NFKC 归一、去空格逗号、数字容差、部门名去「部」后缀）
 - `tests/test_score.py`、`tests/test_tasks.py`：判分与题库完整性检查（共 21 个测试）
 - `scripts/run_bench.py`：80 题全跑，输出 `data/runs/bench-*.json`；当前基线 67.5%（A 100 / B 30 / C 80，`max_steps=10`），见 `docs/bench-history.md`
+- `agent/smolagents_adapter.py` + `scripts/run_smolagents.py`：域 B，把同一套工具和模型接到 smolagents 的 `ToolCallingAgent`；80 题跑出 56.2%，对比见 `docs/04-domain-b.md`
 
 真模型跑过一道题（本机 Ollama `qwen2.5:7b`）：
 
@@ -69,6 +70,7 @@ python -m agent.replay data/runs/task-20261216-160641.json        # 回放一份
 python scripts/make_table.py                                      # 重新生成 120 行表
 python scripts/make_tasks.py                                      # 重新生成 80 道题（seed 固定）
 python scripts/run_bench.py                                       # 跑 80 题，打印准确率
+..\_refs\.venv\Scripts\python.exe scripts\run_smolagents.py --max-steps 10  # 域 B（要 _refs 的 venv）
 ```
 
 ## 几个设计决定
@@ -82,7 +84,6 @@ python scripts/run_bench.py                                       # 跑 80 题�
 
 ## 还没做的
 
-- 同一批题喂给 smolagents（`ToolCallingAgent`），当第二个执行器
 - 6 个变体的搜索、配对 bootstrap / McNemar / 多重比较
 - 模型对照（Claude vs DeepSeek）和最后的报告
 
