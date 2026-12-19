@@ -11,9 +11,10 @@ from agent.tools import TOOL_SPECS, TOOLS  # 工具层：两个注册表，描�
 OBS_LIMIT = 500
 
 # 截断超长结果
-def truncate_obs(text: str, limit: int = OBS_LIMIT):
+# limit 做成入参而非写死 OBS_LIMIT，是变体池的注入点：v1_full_obs 传 None（不截）、v5_short_obs 传 80（截更短）
+def truncate_obs(text: str, limit: int | None = OBS_LIMIT):
     # 没超长就不动，第二个返回值 False 表示「没截」
-    if len(text) <= limit:
+    if limit is None or len(text) <= limit:
         return text, False
     # 前一半 + 后一半，中间写 ...[truncated N chars]...
     head = limit // 2
@@ -111,7 +112,9 @@ def parse_action(content: str) -> dict:
 
 
 # 组装系统提示,把 TOOL_SPECS 渲染进 system prompt，告诉模型：有哪些工具、参数是什么,拼成一个prompt
-def build_system_prompt() -> str:
+# tool_specs / extra_prompt 是变体池的注入点：v3/v4 换工具表、v2 追加提示词（默认走全局 TOOL_SPECS）
+def build_system_prompt(tool_specs: dict | None = None, extra_prompt: str = "") -> str:
+    specs = tool_specs or TOOL_SPECS
     lines = [
         "你是一个会用工具的 agent。你只能通过工具查数据.不要凭记忆回答。",  # 强制走工具，防模型瞎编
         "数据表：data/table.csv（列：name, dept, hire_year, salary）。所有问题都查这张表。",
@@ -119,7 +122,7 @@ def build_system_prompt() -> str:
         "可用工具：",
     ]
     # 逐个工具写一行：名字 + 描述 + 参数表（TOOL_SPECS 的用途就在这里）
-    for name, spec in TOOL_SPECS.items():
+    for name, spec in specs.items():
         lines.append(f"- {name}: {spec['desc']} 参数: {json.dumps(spec['args'], ensure_ascii=False)}")
     lines += [
         "",
@@ -127,18 +130,24 @@ def build_system_prompt() -> str:
         '{"thought": "一句话", "action": "工具名", "args": {...}}',
         '得到答案时用 action="finish", args={"answer": "..."}。',
     ]
+
+    # 变体追加提示放在这里，为了v2_narrow_query
+    if extra_prompt:
+        lines += ["", extra_prompt]
     return "\n".join(lines)
 
 
 
 #查 TOOLS 表执行工具。不让异常外泄
 #smolagents的核心结论，工具报错是observation，不是error出口，不上抛，回灌模型换个方法继续
-def exec_tool(name: str, args: dict) -> str:
+def exec_tool(name: str, args: dict, tool_funcs: dict | None = None) -> str:
+    # tool_funcs 是变体池的注入点：v3/v4 会替换整张工具表（默认走全局 TOOLS）
+    funcs = tool_funcs or TOOLS
     # 工具名不存在 → 返回 error（而不是 KeyError 崩溃），对应工具报错是 observation 不是 error
-    if name not in TOOLS:
+    if name not in funcs:
         return json.dumps({"error": f"unknown tool: {name}"}, ensure_ascii=False)
     try:
-        return TOOLS[name](**args)  # 查表 → 展开参数调用
+        return funcs[name](**args)  # 查表 → 展开参数调用
     except Exception as e:
         # 工具内部抛的任何异常，包括 tools.py 里的 ValueError 都兜成 error 字符串回灌给模型
         return json.dumps({"error": str(e)}, ensure_ascii=False)
@@ -146,13 +155,22 @@ def exec_tool(name: str, args: dict) -> str:
 
 #主循环
 #组装上下文 → 调模型 → 解析动作 → 执行工具 → 回灌，直到 finish 或步数耗尽。
-def run(task: str, max_steps: int = 10) -> dict:
+def run(task: str, max_steps: int = 10, strategy: dict | None = None) -> dict:
+
+    # 变体池的注入接口：strategy（dict）里最多 4 个 key，其余照默认。
+    # tool_specs 换工具描述表(v3/v4)、tools 换工具函数表(v3/v4)、
+    # extra_prompt 追加提示(v2)、obs_limit 控制观察截断(v1/v5)。空 dict = v0 对照组。
+    strategy = strategy or {}
+    tool_specs = strategy.get("tool_specs")
+    tool_funcs = strategy.get("tools")
+    extra_prompt = strategy.get("extra_prompt", "")
+    obs_limit = strategy.get("obs_limit", OBS_LIMIT)
 
     run_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]  # 生成唯一id
 
     # 初始化上下文：系统提示 + 用户任务
     messages = [
-        {"role": "system", "content": build_system_prompt()}, #系统提示只拼一次
+        {"role": "system", "content": build_system_prompt(tool_specs, extra_prompt)}, #系统提示只拼一次
         {"role": "user", "content": task},                    #用户任务
     ]
     trace = []             # 每步的完整记录，W3 要凭它复现失败
@@ -217,8 +235,8 @@ def run(task: str, max_steps: int = 10) -> dict:
         else:
             # 第一次：记下这个调用，真执行
             seen.add(key)
-            observation = exec_tool(name, args)          # 执行，任何错都变成 {"error": ...} 字符串
-            observation, was_truncated = truncate_obs(observation)  # 截首尾防爆
+            observation = exec_tool(name, args, tool_funcs)          # 执行，任何错都变成 {"error": ...} 字符串
+            observation, was_truncated = truncate_obs(observation, limit=obs_limit)  # 截首尾防爆
         obs_truncated = obs_truncated or was_truncated    # 一旦截过一次，全程标记就为 True
 
         # 5. 记录 + 回灌，进入下一轮

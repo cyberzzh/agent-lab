@@ -11,6 +11,7 @@ sys.path.insert(0, str(ROOT))
 from agent.llm import load_env
 from agent.run import run
 from agent.score import score
+from agent.variants import VARIANTS  # 变体池（消融实验的 6 个策略）
 
 TASKS = ROOT / "data" / "tasks.jsonl"
 OUTDIR = ROOT / "data" / "runs"
@@ -26,7 +27,10 @@ def main():
     ap.add_argument("--limit", type=int, default=0, help="only run the first N tasks")
     ap.add_argument("--tag", default="", help="optional tag in the output filename")
     ap.add_argument("--max-steps", type=int, default=10, help="max loop steps per task")
+    ap.add_argument("--variant", default="v0_base", choices=sorted(VARIANTS), help="strategy variant")  # 从变体池选一个策略
     args = ap.parse_args()
+
+    strategy = VARIANTS[args.variant]  # 变体配置 dict，注入 run() 的主循环
 
     tasks = load_tasks()
     if args.limit:
@@ -39,7 +43,7 @@ def main():
         err = None
         for attempt in range(2):
             try:
-                r = run(t["question"], max_steps=args.max_steps)
+                r = run(t["question"], max_steps=args.max_steps, strategy=strategy)
                 err = None
                 break
             except Exception as e:
@@ -71,6 +75,7 @@ def main():
     n = len(rows)
     summary = {
         "model": model,
+        "variant": args.variant,
         "max_steps": args.max_steps,
         "n": n,
         "accuracy": round(sum(x["correct"] for x in rows) / n, 3),

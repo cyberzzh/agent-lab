@@ -1,0 +1,53 @@
+{
+  "summary": {
+    "model": "deepseek-chat",
+    "variant": "v0_base",
+    "max_steps": 10,
+    "n": 2,
+    "accuracy": 0.5,
+    "by_type": {
+      "B": {
+        "n": 1,
+        "accuracy": 0.0
+      },
+      "C": {
+        "n": 1,
+        "accuracy": 1.0
+      }
+    },
+    "avg_steps": 7.0,
+    "truncated": 1,
+    "total_tokens": 19308,
+    "elapsed_s": 10.8
+  },
+  "rows": [
+    {
+      "id": "t001",
+      "type": "B",
+      "question": "2016 到 2018 年入职的员工平均薪资是多少？只回数字。",
+      "gold": "35729.73",
+      "answer": "35731.08",
+      "correct": false,
+      "steps": 4,
+      "tokens": 2467,
+      "truncated": false,
+      "forced_final": false,
+      "obs_truncated": true,
+      "run_id": "20261219-103712-b54316"
+    },
+    {
+      "id": "t002",
+      "type": "C",
+      "question": "薪资中位数高于全公司薪资中位数的部门有几个？只回数字。",
+      "gold": "3",
+      "answer": "3",
+      "correct": true,
+      "steps": 10,
+      "tokens": 16841,
+      "truncated": true,
+      "forced_final": true,
+      "obs_truncated": true,
+      "run_id": "20261219-103714-6815e2"
+    }
+  ]
+}
